@@ -70,6 +70,27 @@ from pydantic import BaseModel, Discriminator, Field
 from typing_extensions import Annotated
 
 
+def _action_to_dict(action: Any) -> Dict[str, Any]:
+    """Normalise one discrete-action entry to a plain dict.
+
+    Robot-defined discrete actions arrive as Pydantic models, ``attrs`` instances
+    (arena_robots ``DiscreteAction``), or already-plain dicts. ``dict(obj)`` raises
+    ``TypeError`` on a non-mapping object, so handle each representation explicitly.
+    """
+    if isinstance(action, dict):
+        return dict(action)
+    if hasattr(action, "model_dump"):
+        return action.model_dump()
+    try:
+        import attrs
+
+        if attrs.has(type(action)):
+            return attrs.asdict(action)
+    except ImportError:
+        pass
+    return dict(action)
+
+
 class DiscretizationStrategy(str, Enum):
     """Supported auto-discretization strategies for mobile action spaces.
 
@@ -197,7 +218,8 @@ class DifferentialDriveActionSpace(BaseActionSpace):
         if self.is_discrete:
             idx = int(action[0]) if hasattr(action, "__len__") else int(action)
             a = self.discrete_actions[idx]
-            return np.array([a["linear"], 0.0, a["angular"]], dtype=np.float32)
+            lin = a.get("linear", a.get("linear_x", 0.0))
+            return np.array([lin, 0.0, a.get("angular", 0.0)], dtype=np.float32)
         return np.array([action[0], 0.0, action[1]], dtype=np.float32)
 
     def resolve_discretization(
@@ -232,7 +254,7 @@ class DifferentialDriveActionSpace(BaseActionSpace):
         if strategy == DiscretizationStrategy.ROBOT_DEFINED:
             if robot_discrete_actions:
                 actions = [
-                    a.model_dump() if hasattr(a, "model_dump") else dict(a)
+                    _action_to_dict(a)
                     for a in robot_discrete_actions
                 ]
             else:
@@ -335,8 +357,12 @@ class OmnidirectionalActionSpace(BaseActionSpace):
         if self.is_discrete:
             idx = int(action[0]) if hasattr(action, "__len__") else int(action)
             a = self.discrete_actions[idx]
+            # Robot-defined actions use the caps schema (linear/lateral); grid
+            # strategies emit linear/angular only. Accept both; default strafe to 0.
+            lin_x = a.get("linear_x", a.get("linear", 0.0))
+            lin_y = a.get("linear_y", a.get("lateral", 0.0))
             return np.array(
-                [a["linear_x"], a["linear_y"], a["angular"]], dtype=np.float32
+                [lin_x, lin_y, a.get("angular", 0.0)], dtype=np.float32
             )
         return np.asarray(action[:3], dtype=np.float32)
 
@@ -360,7 +386,7 @@ class OmnidirectionalActionSpace(BaseActionSpace):
 
         if strategy == DiscretizationStrategy.ROBOT_DEFINED and robot_discrete_actions:
             actions = [
-                a.model_dump() if hasattr(a, "model_dump") else dict(a)
+                _action_to_dict(a)
                 for a in robot_discrete_actions
             ]
         else:
