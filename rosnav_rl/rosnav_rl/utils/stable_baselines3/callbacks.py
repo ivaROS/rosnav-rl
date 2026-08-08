@@ -195,11 +195,17 @@ class StopTrainingOnRewardThreshold(BaseCallback):
             "``StopTrainingOnMinimumReward`` callback must be used "
             "with an ``EvalCallback``"
         )
+        # Stop only when the model is good enough AND (when a curriculum is in
+        # use) it is good enough on the FINAL stage.
+        # NOTE: this used to read `metric < threshold and not is_last_state()`,
+        # which stops when EITHER the threshold is met OR the last state is
+        # reached — and since the getter defaults to `lambda: True`, that made
+        # `continue_training` unconditionally False, ending every run at its
+        # first new-best eval (the first eval is always a new best, as
+        # best_mean_reward starts at -inf).
         # Convert np.bool_ to bool, otherwise callback() is False won't work
-        continue_training = bool(
-            self.parent.best_mean_reward < self.reward_threshold
-            and not self.is_last_state_getter()
-        )
+        threshold_met = bool(self.parent.best_mean_reward >= self.reward_threshold)
+        continue_training = not (threshold_met and bool(self.is_last_state_getter()))
         if self.verbose >= 1 and not continue_training:
             print(
                 f"Stopping training because the mean reward {self.parent.best_mean_reward:.2f} "
@@ -237,11 +243,14 @@ class StopTrainingOnSuccessThreshold(BaseCallback):
             "``StopTrainingOnMinimumReward`` callback must be used "
             "with an ``EvalCallback``"
         )
+        # Stop only when the success rate clears the threshold AND (when a
+        # curriculum is in use) it does so on the FINAL stage. See the note in
+        # StopTrainingOnRewardThreshold._on_step: the previous
+        # `metric < threshold and not last_state()` form stopped every run at
+        # its first new-best eval.
         # Convert np.bool_ to bool, otherwise callback() is False won't work
-        continue_training = bool(
-            self.parent.last_success_rate < self.success_threshold
-            and not self.last_state_getter()
-        )
+        threshold_met = bool(self.parent.last_success_rate >= self.success_threshold)
+        continue_training = not (threshold_met and bool(self.last_state_getter()))
         if self.verbose >= 1 and not continue_training:
             print(
                 f"Stopping training because the success rate {self.parent.last_success_rate:.2f} "
