@@ -709,9 +709,11 @@ class StableBaselinesModel(RL_Model):
                 .numpy()
             )
 
-        actions = np.clip(
-            actions, self._rl_agent.action_space.low, self._rl_agent.action_space.high
-        )
+        # Only Box spaces carry low/high bounds; Discrete spaces (e.g. the
+        # planner-select gate) have neither and need no clipping.
+        action_space = self._rl_agent.action_space
+        if isinstance(action_space, gym.spaces.Box):
+            actions = np.clip(actions, action_space.low, action_space.high)
 
         return actions.squeeze(axis=0), state
 

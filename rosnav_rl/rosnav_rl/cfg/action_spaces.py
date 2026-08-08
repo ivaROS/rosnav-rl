@@ -413,6 +413,68 @@ class OmnidirectionalActionSpace(BaseActionSpace):
 
 
 # =====================================================================
+#  Meta / arbitration action spaces
+# =====================================================================
+
+
+class PlannerSelectActionSpace(BaseActionSpace):
+    """Discrete *planner selection* action space for a learned switch gate.
+
+    The policy does not output a velocity at all — it picks WHICH local planner
+    drives the robot for the next control interval.  The selected planner's name
+    is published on the ``controller_selector`` topic that the hybrid substrate
+    already consumes (nav2's ``ControllerSelector`` BT node in the
+    single-controller_server variant, the ``cmd_vel_mux`` in the Option-B
+    bridge variant).
+
+    ::
+
+        action_space:
+          type: planner_select
+          planners: [DynamicGap, SICNav]
+
+    ``decode`` returns the selected index as a 1-element array; use
+    :meth:`planner_name` to map that back to a planner id.  Unlike the mobile
+    action spaces this one is NOT derived from the robot description — the
+    trainer leaves it untouched (see ``_populate_agent_spec``).
+    """
+
+    type: Literal["planner_select"] = "planner_select"
+    planners: List[str] = Field(
+        default_factory=lambda: ["DynamicGap", "SICNav"],
+        min_length=2,
+        description="Planner ids, in action-index order. Index 0 is the default/fallback planner.",
+    )
+
+    @property
+    def is_discrete(self) -> bool:
+        return True
+
+    @property
+    def num_dof(self) -> int:
+        return 1
+
+    def get_gym_space(self) -> spaces.Space:
+        return spaces.Discrete(len(self.planners))
+
+    def decode(self, action: Any) -> np.ndarray:
+        """Return the selected planner index as ``np.array([idx])``."""
+        idx = int(action[0]) if hasattr(action, "__len__") else int(action)
+        if not 0 <= idx < len(self.planners):
+            raise IndexError(
+                f"planner index {idx} out of range for planners {self.planners}"
+            )
+        return np.array([idx], dtype=np.int64)
+
+    def planner_name(self, action: Any) -> str:
+        """Map a model action (or decoded index) to the planner id string."""
+        return self.planners[int(self.decode(action)[0])]
+
+    def _to_legacy_actions(self) -> Union[list, dict]:
+        return {"planners": list(self.planners)}
+
+
+# =====================================================================
 #  Manipulators
 # =====================================================================
 
@@ -494,6 +556,7 @@ ActionSpaceSpec = Annotated[
     Union[
         DifferentialDriveActionSpace,
         OmnidirectionalActionSpace,
+        PlannerSelectActionSpace,
         ManipulatorActionSpace,
         HumanoidActionSpace,
     ],
